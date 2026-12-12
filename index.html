@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Калькулятор</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --border: #e5e5e5;
+      --text: #0d0d0d;
+      --muted: #6b7280;
+      --accent: #4d6bfe;
+      --accent-soft: #eef1ff;
+      --danger: #e5484d;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      padding: 16px;
+    }
+
+    .calculator {
+      width: 100%;
+      max-width: 340px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: 0 8px 24px rgba(13, 13, 13, 0.06);
+      padding: 20px;
+    }
+
+    .display {
+      background: var(--accent-soft);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+      text-align: right;
+      overflow: hidden;
+    }
+
+    .display .history {
+      min-height: 18px;
+      font-size: 13px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .display .result {
+      font-size: 34px;
+      font-weight: 600;
+      line-height: 1.2;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      letter-spacing: -0.5px;
+    }
+
+    .keys {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+
+    button {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 12px;
+      padding: 16px 0;
+      font-size: 18px;
+      font-weight: 500;
+      color: var(--text);
+      cursor: pointer;
+      transition: background 0.12s ease, transform 0.06s ease;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    button:hover { background: #f2f3f7; }
+    button:active { transform: scale(0.96); }
+
+    button.op { color: var(--accent); font-weight: 600; }
+    button.fn { color: var(--muted); }
+
+    button.equals {
+      grid-column: span 2;
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.equals:hover { background: #3f5be0; }
+
+    button.clear { color: var(--danger); }
+
+    button.zero { grid-column: span 2; }
+
+    @media (max-width: 360px) {
+      .calculator { padding: 14px; }
+      .display .result { font-size: 28px; }
+      button { padding: 14px 0; font-size: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="calculator" role="application" aria-label="Калькулятор">
+    <div class="display">
+      <div class="history" id="history" aria-live="polite"></div>
+      <div class="result" id="result" aria-live="polite">0</div>
+    </div>
+
+    <div class="keys" id="keys">
+      <button class="fn clear" data-action="clear" aria-label="Очистить">AC</button>
+      <button class="fn" data-action="sign" aria-label="Сменить знак">±</button>
+      <button class="fn" data-action="percent" aria-label="Процент">%</button>
+      <button class="op" data-op="/" aria-label="Деление">÷</button>
+
+      <button data-num="7">7</button>
+      <button data-num="8">8</button>
+      <button data-num="9">9</button>
+      <button class="op" data-op="*" aria-label="Умножение">×</button>
+
+      <button data-num="4">4</button>
+      <button data-num="5">5</button>
+      <button data-num="6">6</button>
+      <button class="op" data-op="-" aria-label="Вычитание">−</button>
+
+      <button data-num="1">1</button>
+      <button data-num="2">2</button>
+      <button data-num="3">3</button>
+      <button class="op" data-op="+" aria-label="Сложение">+</button>
+
+      <button class="zero" data-num="0">0</button>
+      <button data-action="decimal" aria-label="Десятичная точка">,</button>
+      <button class="equals" data-action="equals" aria-label="Равно">=</button>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const resultEl = document.getElementById("result");
+      const historyEl = document.getElementById("history");
+      const keysEl = document.getElementById("keys");
+
+      // Состояние калькулятора
+      let current = "0";      // вводимое число (строка)
+      let previous = null;    // предыдущее число (строка)
+      let operator = null;    // выбранный оператор
+      let justEvaluated = false; // было ли только что нажато "="
+      let error = false;
+
+      function formatNumber(str) {
+        if (str === "" || str === "-") return str;
+        // Разделяем целую и дробную часть
+        const neg = str.startsWith("-");
+        const raw = neg ? str.slice(1) : str;
+        const [intPart, decPart] = raw.split(".");
+        // Группируем целую часть по разрядам
+        const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+        let out = grouped;
+        if (decPart !== undefined) out += "." + decPart;
+        return (neg ? "-" : "") + out;
+      }
+
+      function render() {
+        if (error) {
+          resultEl.textContent = "Ошибка";
+          return;
+        }
+        resultEl.textContent = formatNumber(current);
+        if (operator && previous !== null) {
+          historyEl.textContent = formatNumber(previous) + " " + opSymbol(operator);
+        } else {
+          historyEl.textContent = "";
+        }
+      }
+
+      function opSymbol(op) {
+        return { "+": "+", "-": "−", "*": "×", "/": "÷" }[op] || op;
+      }
+
+      function setError() {
+        error = true;
+        current = "0";
+        previous = null;
+        operator = null;
+        resultEl.textContent = "Ошибка";
+        historyEl.textContent = "";
+      }
+
+      function resetIfNeeded() {
+        if (error) {
+          error = false;
+          current = "0";
+          previous = null;
+          operator = null;
+        }
+      }
+
+      function inputDigit(digit) {
+        resetIfNeeded();
+        if (justEvaluated) {
+          current = "0";
+          previous = null;
+          operator = null;
+          justEvaluated = false;
+        }
+        if (current === "0") {
+          current = digit;
+        } else {
+          // Ограничение длины ввода
+          if (current.replace(/[-.]/g, "").length >= 15) return;
+          current += digit;
+        }
+        render();
+      }
+
+      function inputDecimal() {
+        resetIfNeeded();
+        if (justEvaluated) {
+          current = "0";
+          previous = null;
+          operator = null;
+          justEvaluated = false;
+        }
+        if (!current.includes(".")) {
+          current += ".";
+        }
+        render();
+      }
+
+      function chooseOperator(op) {
+        resetIfNeeded();
+        justEvaluated = false;
+
+        // Если уже есть оператор и введено второе число — посчитаем промежуточный результат
+        if (operator !== null && previous !== null) {
+          const computed = compute(previous, operator, current);
+          if (computed === null) { setError(); return; }
+          current = computed;
+          previous = current;
+        } else {
+          previous = current;
+        }
+        operator = op;
+        current = "0";
+        render();
+      }
+
+      function compute(a, op, b) {
+        const x = parseFloat(a);
+        const y = parseFloat(b);
+        if (isNaN(x) || isNaN(y)) return null;
+        let res;
+        switch (op) {
+          case "+": res = x + y; break;
+          case "-": res = x - y; break;
+          case "*": res = x * y; break;
+          case "/":
+            if (y === 0) return null;
+            res = x / y;
+            break;
+          default: return null;
+        }
+        if (!isFinite(res)) return null;
+        // Убираем хвостовые нули и лишнюю точность
+        return String(parseFloat(res.toPrecision(12)));
+      }
+
+      function equals() {
+        resetIfNeeded();
+        if (operator === null || previous === null) {
+          justEvaluated = true;
+          render();
+          return;
+        }
+        const a = previous;
+        const op = operator;
+        const b = current;
+        const computed = compute(a, op, b);
+        if (computed === null) { setError(); return; }
+
+        historyEl.textContent = formatNumber(a) + " " + opSymbol(op) + " " + formatNumber(b) + " =";
+        current = computed;
+        previous = null;
+        operator = null;
+        justEvaluated = true;
+        error = false;
+        resultEl.textContent = formatNumber(current);
+      }
+
+      function clearAll() {
+        current = "0";
+        previous = null;
+        operator = null;
+        justEvaluated = false;
+        error = false;
+        historyEl.textContent = "";
+        resultEl.textContent = "0";
+      }
+
+      function toggleSign() {
+        resetIfNeeded();
+        if (current === "0" || current === "0.") return;
+        if (current.startsWith("-")) {
+          current = current.slice(1);
+        } else {
+          current = "-" + current;
+        }
+        render();
+      }
+
+      function percent() {
+        resetIfNeeded();
+        const val = parseFloat(current);
+        if (isNaN(val)) return;
+        // Если есть предыдущее число — процент от него, иначе просто /100
+        let base = previous !== null ? parseFloat(previous) : 1;
+        if (operator === "+" || operator === "-") {
+          // Для сложения/вычитания — процент от предыдущего
+          current = String(parseFloat((base * val / 100).toPrecision(12)));
+        } else {
+          current = String(parseFloat((val / 100).toPrecision(12)));
+        }
+        render();
+      }
+
+      // Обработка кликов (делегирование)
+      keysEl.addEventListener("click", function (e) {
+        const btn = e.target.closest("button");
+        if (!btn) return;
+
+        if (btn.dataset.num !== undefined) {
+          inputDigit(btn.dataset.num);
+        } else if (btn.dataset.op !== undefined) {
+          chooseOperator(btn.dataset.op);
+        } else {
+          const action = btn.dataset.action;
+          if (action === "clear") clearAll();
+          else if (action === "equals") equals();
+          else if (action === "decimal") inputDecimal();
+          else if (action === "sign") toggleSign();
+          else if (action === "percent") percent();
+        }
+      });
+
+      // Поддержка клавиатуры
+      document.addEventListener("keydown", function (e) {
+        const key = e.key;
+        if (/^[0-9]$/.test(key)) {
+          inputDigit(key);
+          e.preventDefault();
+        } else if (key === "." || key === ",") {
+          inputDecimal();
+          e.preventDefault();
+        } else if (key === "+" || key === "-" || key === "*" || key === "/") {
+          chooseOperator(key);
+          e.preventDefault();
+        } else if (key === "Enter" || key === "=") {
+          equals();
+          e.preventDefault();
+        } else if (key === "Escape") {
+          clearAll();
+          e.preventDefault();
+        } else if (key === "Backspace") {
+          // Удаляем последний символ
+          if (current.length > 1 && !justEvaluated) {
+            current = current.slice(0, -1);
+            if (current === "-" || current === "") current = "0";
+            render();
+          } else {
+            clearAll();
+          }
+          e.preventDefault();
+        }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>
